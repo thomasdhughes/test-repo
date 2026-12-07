@@ -349,6 +349,8 @@ class Vox extends AudioWorkletProcessor {
     this.maxLen = Math.floor(sr * 60); this.state = 'empty';
     this.layers = []; this.loopLen = 0; this.pos = 0;
     this.recGain = 0; this.recTarget = 0; this.recStep = 1 / (0.012 * sr);
+    this.rbL = new Float32Array(65536); this.rbR = new Float32Array(65536); // the last second or so of sound, in case Record is pressed a touch late
+    this.q = null; this.wait = 0; this.endLen = 0;
     // layer mode: a dry tape replaces the mic, looping against the shared clock (currentFrame)
     this.mode = 'live'; this.rec = false; this.playing = false; this.armed = false; this.capt = false;
     this.tape = null; this.tapeLen = 0; this.t0 = 0; this.tLoop = 0; this.off = 0;
@@ -392,17 +394,31 @@ class Vox extends AudioWorkletProcessor {
         });
         if (!keep) this.note = -1;
       }
-    } else if (m.type === 'loop') this.loopPress();
+    } else if (m.type === 'loop') this.loopPress(m);
     else if (m.type === 'undo') this.undo();
     else if (m.type === 'clear') { this.layers = []; this.state = 'empty'; this.recTarget = 0; this.recGain = 0; this.loopLen = 0; }
   }
   // ----- looper -----
-  loopPress() {
+  loopPress(m) {
     const sr = sampleRate;
     if (this.state === 'empty') {
       this.rec = [new Float32Array(this.maxLen), new Float32Array(this.maxLen)];
-      this.pos = 0; this.state = 'rec';
-    } else if (this.state === 'rec') this.finishFirst();
+      this.pos = 0; this.state = 'rec'; this.wait = 0; this.endLen = 0;
+      this.q = m && m.beat ? { beat: m.beat, base: m.base } : null;
+      if (this.q) { // metronome on: the loop starts on the nearest beat, not on the press
+        const now = currentFrame, at = this.q.base + Math.round((now - this.q.base) / this.q.beat) * this.q.beat;
+        if (at >= now) this.wait = at - now;                 // pressed early: hold off until the beat
+        else { const n = Math.min(now - at, 60000);          // pressed late: take back what was just sung
+          for (let i = 0; i < n; i++) { const j = (now - n + i) & 65535; this.rec[0][i] = this.rbL[j]; this.rec[1][i] = this.rbR[j]; }
+          this.pos = n; }
+      }
+    } else if (this.state === 'rec') {
+      if (!this.q) this.finishFirst();
+      else if (!this.endLen) { // cut to the nearest whole bar
+        const bar = 4 * this.q.beat, tgt = Math.max(1, Math.round(this.pos / bar)) * bar;
+        if (tgt > this.maxLen) this.finishFirst(); else if (this.pos >= tgt) this.finishFirst(tgt); else this.endLen = tgt; // pressed early: keep going to the bar line
+      }
+    }
     else if (this.state === 'play') {
       if (this.layers.length >= 8) { // fold the two oldest together
         const a = this.layers.shift(), b = this.layers[0];
@@ -412,12 +428,13 @@ class Vox extends AudioWorkletProcessor {
       this.recTarget = 1; this.state = 'dub';
     } else if (this.state === 'dub') { this.recTarget = 0; this.state = 'play'; }
   }
-  finishFirst() {
-    const len = this.pos, f = Math.min(Math.floor(0.01 * sampleRate), len >> 1);
+  finishFirst(tgt) {
+    const over = tgt ? this.pos - tgt : 0; // pressed late: the loop has already started again
+    const len = tgt || this.pos, f = Math.min(Math.floor(0.01 * sampleRate), len >> 1);
     if (len < sampleRate * 0.25) { this.state = 'empty'; this.rec = null; return; }
     const L = this.rec[0].slice(0, len), R = this.rec[1].slice(0, len);
     for (let i = 0; i < f; i++) { const g = i / f; L[i] *= g; R[i] *= g; L[len - 1 - i] *= g; R[len - 1 - i] *= g; }
-    this.rec = null; this.layers = [[L, R]]; this.loopLen = len; this.pos = 0; this.state = 'play';
+    this.rec = null; this.layers = [[L, R]]; this.loopLen = len; this.pos = over; this.state = 'play';
   }
   undo() {
     if (this.state === 'rec') { this.state = 'empty'; this.rec = null; return; }
@@ -545,9 +562,11 @@ class Vox extends AudioWorkletProcessor {
       this.outL[oi] = 0; this.outR[oi] = 0;
       // looper: plays under the live voice, records the processed voice
       let ll = 0, lr = 0;
+      if (this.mode === 'live') { const j = (currentFrame + i) & 65535; this.rbL[j] = l; this.rbR[j] = r; }
       if (this.state === 'rec') {
-        this.rec[0][this.pos] = l; this.rec[1][this.pos] = r;
-        if (++this.pos >= this.maxLen) this.finishFirst();
+        if (this.wait > 0) this.wait--;
+        else { this.rec[0][this.pos] = l; this.rec[1][this.pos] = r;
+          if (++this.pos >= (this.endLen || this.maxLen)) this.finishFirst(this.endLen); }
       } else if (this.loopLen) {
         const p = this.pos, ly = this.layers;
         for (let j = 0; j < ly.length; j++) { ll += ly[j][0][p]; lr += ly[j][1][p]; }
@@ -1058,8 +1077,8 @@ function tick() { // keep the transport button, ring and hints current
     : "Press Space and sing. You won't hear yourself while recording.";
   editBar(); if (mode === 'tape' && (playing || recT) && !drag) drawAll(); // moving play line
   const locked = !!unit && mode === 'tape';
-  $('bpm').disabled = locked && grid; $('metro').disabled = locked; $('msound').disabled = !$('metro').checked || (locked && !grid);
-  $('metroHint').textContent = mode === 'live' ? 'Tick it to hear a click while you sing. Only you hear it; it is never in a saved take.' : !locked ? 'When you record: four clicks, then go. Each layer is cut to 1, 2, 4 or 8 bars so they all line up. Untick Hear the click to record in silence; the cut still happens.'
+  $('bpm').disabled = (locked && grid) || (mode === 'live' && !!liveQ && loopState !== 'empty'); $('metro').disabled = locked; $('msound').disabled = !$('metro').checked || (locked && !grid);
+  $('metroHint').textContent = mode === 'live' ? (liveQ && loopState !== 'empty' ? 'Tempo is locked while this loop exists. ' : '') + 'Tick it to hear a click while you sing; it is never in a saved take. While it is ticked, a new loop starts on the nearest beat and is cut to whole bars, so press on beat 1 and near enough is good enough.' : !locked ? 'When you record: four clicks, then go. Each layer is cut to 1, 2, 4 or 8 bars so they all line up. Untick Hear the click to record in silence; the cut still happens.'
     : grid ? 'Tempo is locked while you have layers. Untick Hear the click to record a layer in silence; it is still cut to fit.' : 'These layers were recorded without the metronome. Delete them to use it.';
 }
 
@@ -1074,7 +1093,9 @@ function click(at, accent) {
 function metroSync(countIn) { // clicks only around recording: four to count you in, then through the take
   if (!ctx) return;
   if (mode === 'live') { // Live: it simply runs while the box is ticked
-    if (!$('lmetro').checked) mBase = null; else if (mBase == null) { mBase = frameNow() + Math.round(0.05 * ctx.sampleRate); mK = 0; }
+    if (!$('lmetro').checked) mBase = null;
+    else if (mBase == null && liveQ && loopState !== 'empty') { mBase = liveQ.base; mK = Math.ceil((frameNow() + 0.05 * ctx.sampleRate - mBase) / liveQ.beat); } // rejoin the loop's beat
+    else if (mBase == null) { mBase = frameNow() + Math.round(0.05 * ctx.sampleRate); mK = 0; }
     return;
   }
   if (recT && grid && $('msound').checked) { mBase = t0; mK = countIn ? -4 : Math.max(mK, Math.ceil((frameNow() - t0) / beatLen())); }
@@ -1102,7 +1123,7 @@ $('lmetro').onchange = () => metroSync();
 $('msound').onchange = () => metroSync();
 
 // ---- status from the engines ----
-let loopState = 'empty';
+let loopState = 'empty', liveQ = null; // liveQ: the beat a Live loop was recorded against
 function onStatus(S, s) {
   const focus = mode === 'live' ? liveS : recT || (playing && sel) || liveS; // whose pitch and level the meter shows
   if (s.type === 'take') { S.raw = s.buf; return; }
@@ -1127,7 +1148,11 @@ function onStatus(S, s) {
   const dots = $('dots'); if (dots.childElementCount !== s.layers) dots.innerHTML = '<i></i>'.repeat(s.layers);
   $('undo').disabled = s.state === 'empty'; $('clear').disabled = s.state === 'empty';
 }
-$('loop').onclick = () => vox && vox.port.postMessage({ type: 'loop' });
+$('loop').onclick = () => {
+  if (!vox) return;
+  if (loopState === 'empty') liveQ = $('lmetro').checked && mBase != null ? { base: mBase, beat: beatLen() } : null;
+  vox.port.postMessage({ type: 'loop', ...(loopState === 'empty' && liveQ ? liveQ : {}) });
+};
 $('undo').onclick = () => vox.port.postMessage({ type: 'undo' });
 $('clear').onclick = () => vox.port.postMessage({ type: 'clear' });
 
