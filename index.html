@@ -233,12 +233,13 @@ a.dl{color:var(--accent)}
     </div>
   </details>
 
-  <section class="panel" id="metroPanel" hidden>
+  <section class="panel" id="metroPanel">
     <div class="keyrow">
-      <label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="metro"> Metronome</label>
+      <label id="metroWrap" style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="metro"> Metronome</label>
+      <label id="lmetroWrap" style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="lmetro"> Metronome</label>
       <input type="range" id="bpm" min="50" max="200" value="90" class="grow" aria-label="Tempo">
       <output id="bpmOut" style="font:12px var(--mono);color:var(--dim);min-width:8ch;text-align:right"></output>
-      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="msound" checked> Hear the click</label>
+      <label id="msoundWrap" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="msound" checked> Hear the click</label>
     </div>
     <div class="hint" id="metroHint">When you record: four clicks, then go. Each layer is cut to 1, 2, 4 or 8 bars so they all line up. Untick Hear the click to record in silence; the cut still happens.</div>
   </section>
@@ -794,7 +795,7 @@ function setMode(m) {
   if (mode === 'tape' && m !== 'tape' && ctx) { if (recT) stopRec(); stopAll(); }
   mode = m;
   document.querySelectorAll('#mode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m));
-  $('loopPanel').hidden = m !== 'live'; $('tapePanel').hidden = $('metroPanel').hidden = m !== 'tape';
+  $('loopPanel').hidden = m !== 'live'; $('tapePanel').hidden = $('metroWrap').hidden = $('msoundWrap').hidden = m !== 'tape'; $('lmetroWrap').hidden = m !== 'live'; mBase = null;
   $('hint').textContent = m === 'live' ? 'Pick a sound and sing.' : 'Record yourself, then switch sounds while it plays back.';
   if (vox) { vox.port.postMessage({ type: 'mode', mode: m }); loadUI(cur()); renderTracks(); metroSync(); }
 }
@@ -1052,7 +1053,7 @@ function tick() { // keep the transport button, ring and hints current
   editBar(); if (mode === 'tape' && (playing || recT) && !drag) drawAll(); // moving play line
   const locked = !!unit && mode === 'tape';
   $('bpm').disabled = locked && grid; $('metro').disabled = locked; $('msound').disabled = !$('metro').checked || (locked && !grid);
-  $('metroHint').textContent = !locked ? 'When you record: four clicks, then go. Each layer is cut to 1, 2, 4 or 8 bars so they all line up. Untick Hear the click to record in silence; the cut still happens.'
+  $('metroHint').textContent = mode === 'live' ? 'Tick it to hear a click while you sing. Only you hear it; it is never in a saved take.' : !locked ? 'When you record: four clicks, then go. Each layer is cut to 1, 2, 4 or 8 bars so they all line up. Untick Hear the click to record in silence; the cut still happens.'
     : grid ? 'Tempo is locked while you have layers. Untick Hear the click to record a layer in silence; it is still cut to fit.' : 'These layers were recorded without the metronome. Delete them to use it.';
 }
 
@@ -1066,6 +1067,10 @@ function click(at, accent) {
 }
 function metroSync(countIn) { // clicks only around recording: four to count you in, then through the take
   if (!ctx) return;
+  if (mode === 'live') { // Live: it simply runs while the box is ticked
+    if (!$('lmetro').checked) mBase = null; else if (mBase == null) { mBase = frameNow() + Math.round(0.05 * ctx.sampleRate); mK = 0; }
+    return;
+  }
   if (recT && grid && $('msound').checked) { mBase = t0; mK = countIn ? -4 : Math.max(mK, Math.ceil((frameNow() - t0) / beatLen())); }
   else mBase = null;
 }
@@ -1074,7 +1079,8 @@ setInterval(() => {
   const sr = ctx.sampleRate, b = beatLen(), now = frameNow();
   while (mBase + mK * b < now + 0.15 * sr) { const at = mBase + mK * b; if (at >= now) click(at / sr, ((mK % 4) + 4) % 4 === 0); mK++; }
 }, 40);
-$('bpm').oninput = () => send();
+$('bpm').oninput = () => { send(); if (mode === 'live') { mBase = null; metroSync(); } };
+$('lmetro').onchange = () => metroSync();
 $('msound').onchange = () => metroSync();
 
 // ---- status from the engines ----
