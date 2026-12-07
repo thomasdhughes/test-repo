@@ -96,6 +96,11 @@ details.panel summary small{font:400 13px var(--body);color:var(--dim);margin-le
 #editbar{margin-top:12px;display:flex;flex-direction:column;gap:8px}
 #editbar .btn{padding:6px 11px;font-size:13px}
 #editbar .gap{width:6px}
+#beats{display:flex;gap:10px;align-items:center;margin-top:12px}
+#beats i{font:700 30px/1 var(--display);font-style:normal;width:58px;height:58px;border-radius:12px;display:grid;place-items:center;background:var(--panel2);color:var(--dim);border:1px solid var(--line)}
+#beats i.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+#beats.ready i.on{background:var(--rec);border-color:var(--rec);color:#2a0008}
+#beats span{margin-left:8px;font:700 16px var(--display)}
 details.fix{margin-top:14px}
 details.fix summary{cursor:pointer;color:var(--dim);font-size:13px}
 /* looper */
@@ -241,6 +246,7 @@ a.dl{color:var(--accent)}
       <output id="bpmOut" style="font:12px var(--mono);color:var(--dim);min-width:8ch;text-align:right"></output>
       <label id="msoundWrap" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="msound" checked> Hear the click</label>
     </div>
+    <div id="beats" hidden><i>1</i><i>2</i><i>3</i><i>4</i><span id="beatLbl"></span></div>
     <div class="hint" id="metroHint">When you record: four clicks, then go. Each layer is cut to 1, 2, 4 or 8 bars so they all line up. Untick Hear the click to record in silence; the cut still happens.</div>
   </section>
 
@@ -1079,6 +1085,18 @@ setInterval(() => {
   const sr = ctx.sampleRate, b = beatLen(), now = frameNow();
   while (mBase + mK * b < now + 0.15 * sr) { const at = mBase + mK * b; if (at >= now) click(at / sr, ((mK % 4) + 4) % 4 === 0); mK++; }
 }, 40);
+// the count on screen: 1 2 3 4, timed to when the sound actually reaches your ears
+(function beatLoop() {
+  requestAnimationFrame(beatLoop);
+  if (!ctx) return;
+  const live = mode === 'live', on = live ? mBase != null : grid && (recT || playing), box = $('beats');
+  box.hidden = !on; if (!on) return;
+  const b = beatLen(), k = Math.floor((frameNow() - Math.round((ctx.outputLatency || 0) * ctx.sampleRate) - (live ? mBase : t0)) / b);
+  const ready = !live && k < 0, beat = k < -4 ? -1 : ((k % 4) + 4) % 4, bar = Math.floor(k / 4), bars = Math.max(1, Math.round(longest() / (4 * b)));
+  box.classList.toggle('ready', ready);
+  box.querySelectorAll('i').forEach((el, i) => el.classList.toggle('on', i === beat));
+  $('beatLbl').textContent = live ? '' : ready ? 'Get ready…' : recT ? `Recording · bar ${bar + 1}` : `Bar ${bar % bars + 1} of ${bars}`;
+})();
 $('bpm').oninput = () => { send(); if (mode === 'live') { mBase = null; metroSync(); } };
 $('lmetro').onchange = () => metroSync();
 $('msound').onchange = () => metroSync();
