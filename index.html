@@ -216,10 +216,12 @@ a.dl{color:var(--accent)}
   </section>
 
   <details class="panel" id="more">
-    <summary><span>More<small>choirs, thicken, echo, polish</small></span></summary>
+    <summary><span>More<small>choirs, stacks, thicken, echo, polish</small></span></summary>
     <div class="more">
       <div class="label">Choirs</div>
       <div class="pads" id="pads2" aria-label="Choir sounds"></div>
+      <div class="label">Stacks and characters</div>
+      <div class="pads" id="pads3" aria-label="Stack sounds"></div>
       <div class="controls two">
         <div class="ctl">
           <div class="row"><label class="label" for="thick">Thicken</label><output id="thickOut"></output></div>
@@ -652,6 +654,37 @@ const CHOIRS = [
   { id:'kids', name:'Kids Choir', desc:'Small, bright voices', tune:100, verb:45,
     voices:[lead({formant:1.18,gain:.9}), d(2,-.7,.55,13,{formant:1.2}), d(4,.7,.5,22,{formant:1.2}), d(7,0,.4,30,{formant:1.22}), d(0,-.4,.4,18,{cents:12,formant:1.16})] },
 ];
+// More stacks in the same spirit: hard-tuned harmonies that follow the key, each with its own character.
+const STACKS = [
+  { id:'duet', name:'Duet', desc:'You and one partner singing just above you', tune:100, verb:30,
+    voices:[lead(), d(2,.35,.7,14)] },
+  { id:'lowduet', name:'Low Duet', desc:'A partner underneath you, warm and close', tune:100, verb:30,
+    voices:[lead(), d(-5,-.35,.75,14,{formant:.96})] },
+  { id:'barber', name:'Barbershop', desc:'Four tight voices, close and dry', tune:100, verb:16,
+    voices:[lead(), d(2,.5,.6,8), d(-3,-.5,.6,12), d(-7,0,.7,16,{formant:.94})] },
+  { id:'gospel', name:'Gospel', desc:'A big warm choir lifting you up', tune:85, verb:55,
+    voices:[lead({gain:.9}), d(2,-.7,.55,12), d(4,.7,.55,20), d(9,-.3,.3,26,{formant:1.04}), d(-3,.3,.5,30), d(-7,0,.6,34,{formant:.95}), d(0,-1,.35,16,{cents:-12}), d(0,1,.35,23,{cents:12})] },
+  { id:'cabin', name:'Cabin', desc:'A hard-tuned stack of yous, like an indie ballad', tune:100, verb:60,
+    voices:[lead({gain:.8}), d(4,-.6,.5,10,{formant:1.06}), d(7,.6,.35,18,{formant:1.1}), d(2,.2,.45,24,{formant:.95}), d(-3,-.2,.5,30,{formant:.92}), d(-7,0,.6,36,{formant:.88})] },
+  { id:'gang', name:'Gang', desc:'Everyone shouting the same line, with a low octave', tune:100, verb:28,
+    voices:[lead({gain:.8}), d(0,-1,.5,12,{cents:-10,formant:.97}), d(0,1,.5,21,{cents:11,formant:1.04}), d(0,-.4,.45,33,{cents:16,formant:.93}), d(0,.4,.45,27,{cents:-15,formant:1.08}), d(-7,-.2,.5,18,{formant:.92}), d(-7,.2,.45,30,{cents:9,formant:.9})] },
+  { id:'anthem', name:'Anthem', desc:'Harmonies stacked an octave above you, for the big chorus', tune:100, verb:50,
+    voices:[lead({gain:.9}), d(7,0,.4,14), d(9,-.6,.35,20,{formant:1.04}), d(11,.6,.3,26,{formant:1.04}), d(2,-.3,.45,18), d(4,.3,.45,24), d(-7,0,.55,30)] },
+  { id:'sirens', name:'Sirens', desc:'Only high voices, sweet and eerie', tune:100, verb:60, echo:25,
+    voices:[lead({gain:.6,formant:1.05}), d(2,-.8,.5,14,{formant:1.1}), d(4,.8,.5,22,{formant:1.1}), d(7,0,.4,30,{formant:1.14})] },
+  { id:'ghosts', name:'Ghosts', desc:'Thin, far-away voices drifting behind you', tune:70, verb:90, echo:35,
+    voices:[lead({gain:.5}), d(7,-.9,.35,30,{formant:1.12,cents:-7}), d(4,.9,.35,44,{formant:1.1,cents:8}), d(2,-.4,.3,52,{formant:1.08}), d(9,.4,.2,60,{formant:1.14})] },
+  { id:'dream', name:'Dream', desc:'Soft jazzy chords floating in a huge space', tune:75, verb:88, echo:28,
+    voices:[lead({gain:.75}), d(2,-.8,.4,16,{formant:1.04}), d(4,.8,.4,26,{formant:1.04}), d(6,-.4,.35,34,{formant:1.06}), d(8,.4,.25,42,{formant:1.08}), d(-7,0,.4,30)] },
+  { id:'pad', name:'Pad', desc:'Hold one note and it becomes a wash of chords', tune:100, verb:95,
+    voices:[lead({gain:.35}), d(2,-.9,.55,20), d(4,.9,.55,32), d(-3,-.4,.55,26), d(-7,.4,.6,38,{formant:.95}), d(6,0,.35,44), d(0,-1,.3,14,{cents:-12}), d(0,1,.3,48,{cents:12})] },
+  { id:'robots', name:'Robots', desc:'A crew of tiny and giant machines on your note', tune:100, verb:25,
+    voices:[lead({gain:.7}), d(0,-.8,.5,10,{formant:.78}), d(0,.8,.5,16,{formant:1.28}), d(-7,-.3,.5,22,{formant:.8}), d(7,.3,.3,28,{formant:1.3}), d(4,0,.35,34,{formant:1.2})] },
+  { id:'demon', name:'Demon', desc:'Huge and menacing, far below you', tune:100, verb:45,
+    voices:[lead({gain:.6,formant:.84}), d(-7,0,.9,12,{formant:.8}), d(-3,-.5,.5,20,{formant:.82}), d(-10,.5,.5,28,{formant:.8}), d(-14,0,.4,36,{formant:.78})] },
+  { id:'halo', name:'Halo', desc:'You, with a shimmer of octaves on top', tune:90, verb:70, echo:20,
+    voices:[lead(), d(7,-.7,.3,18,{cents:-6}), d(7,.7,.3,27,{cents:7}), d(4,0,.22,30)] },
+];
 let ctx, vox, tap, master, stream, src, verbNode, echoIn, polishIn, polishOut;
 let keyFind = null, taking = false, takeChunks = [];
 let mode = 'live';
@@ -671,6 +704,7 @@ const pad = (p, i, into) => {
 };
 PRESETS.forEach((p, i) => pad(p, i, 'pads'));
 CHOIRS.forEach(p => pad(p, null, 'pads2'));
+STACKS.forEach(p => pad(p, null, 'pads3'));
 NOTES.forEach((n, i) => $('key').add(new Option(n, i)));
 let refMidi = 48; // the starting note, C3..B3 by default
 try { const s = JSON.parse(localStorage.vb || '{}'); if (s.ref) refMidi = s.ref; if (s.scale) $('scale').value = s.scale; } catch {}
@@ -708,7 +742,8 @@ function loadUI(S) { // show a channel's settings on the pads and sliders
   send();
 }
 function choose(p) {
-  cur().preset = p; $('tune').value = p.tune; $('verb').value = p.verb;
+  const S = cur(); if (p.echo != null) $('echo').value = p.echo; else if (S.preset.echo != null) $('echo').value = 0; // sounds that bring their own echo take it away with them
+  S.preset = p; $('tune').value = p.tune; $('verb').value = p.verb;
   document.querySelectorAll('.pad').forEach(b => b.setAttribute('aria-pressed', b.dataset.id === p.id));
   send(); renderTracks();
 }
