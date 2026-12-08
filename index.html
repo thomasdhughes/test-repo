@@ -101,6 +101,10 @@ details.panel summary small{font:400 13px var(--body);color:var(--dim);margin-le
 #beats i.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 #beats.ready i.on{background:var(--rec);border-color:var(--rec);color:#2a0008}
 #beats span{margin-left:8px;font:700 16px var(--display)}
+#ikeys{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.cap{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 6px;min-width:64px;display:flex;flex-direction:column;gap:3px;align-items:center}
+.cap kbd{font:11px var(--mono);color:var(--dim)}.cap b{font:700 15px var(--display)}
+.cap.hit{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}.cap.hit kbd{color:var(--accent-ink)}
 details.fix{margin-top:14px}
 details.fix summary{cursor:pointer;color:var(--dim);font-size:13px}
 /* looper */
@@ -237,6 +241,24 @@ a.dl{color:var(--accent)}
       <label class="sw"><input type="checkbox" id="polish"><div><b>Studio polish</b><span>Evens out loud and quiet parts and adds clarity, like a finished record.</span></div></label>
       <label class="sw"><input type="checkbox" id="gate"><div><b>Hide room noise</b><span>Fades out hiss and background sound between phrases.</span></div></label>
       <label class="sw"><input type="checkbox" id="autokey"><div><b>Find my note automatically</b><span>Sing as you please. Record first: it sets the note the moment you stop recording. Live: it keeps listening and adjusts.</span></div></label>
+    </div>
+  </details>
+
+  <details class="panel" id="instPanel">
+    <summary><span>Instruments<small>piano, keys, guitar, bass, drums — always in your key</small></span></summary>
+    <div class="more">
+      <div class="seg" id="instSel" style="align-self:flex-start;flex-wrap:wrap"><button data-i="piano">Piano</button><button data-i="keys">Keys</button><button data-i="guitar">Guitar</button><button data-i="bass">Bass</button><button data-i="drums">Drums</button></div>
+      <div>
+        <div class="label" style="margin-bottom:8px">Drop one in</div>
+        <div class="keyrow"><select id="istyle" aria-label="Style"></select><button class="btn" id="iadd" style="background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700">Add it to the song</button></div>
+        <div class="hint" id="iaddHint">A ready-made part in your key and tempo, added as a layer that repeats. Change the Starting note later and it follows.</div>
+      </div>
+      <div>
+        <div class="label" style="margin-bottom:8px">Or play it yourself</div>
+        <div class="keyrow"><div class="seg" id="imode"><button data-c="1">Chords</button><button data-c="0">Single notes</button></div><button class="btn" id="irec">Record what I play</button></div>
+        <div id="ikeys"></div>
+        <div class="hint">While this panel is open, the letter keys play the instrument: A S D F G H J K, with the row above higher and the row below lower. Every key is in your key, so there are no wrong notes. When you record with the metronome, each note is nudged onto the count.</div>
+      </div>
     </div>
   </details>
 
@@ -385,7 +407,7 @@ class Vox extends AudioWorkletProcessor {
       this.key = m.key; this.scale = m.scale; this.chrom = m.scale.every(x => x);
       this.tune = m.tune; this.dry = m.shift ? 0 : m.dry;
       this.shift = m.shift || 0; this.fsh = Math.pow(2, this.shift * 0.35 / 12); // voice character follows the pitch a little
-      this.gate = !!m.gate;
+      this.gate = !!m.gate; this.inst = !!m.inst; // inst: an instrument layer, passed through untouched
       if (m.voices) {
         const keep = m.voices.length === this.voices.length; // same shape: update in place, no click
         this.voices = m.voices.map((v, i) => {
@@ -548,8 +570,9 @@ class Vox extends AudioWorkletProcessor {
         raw = sv;
       }
       let x = raw - this.hpX + this.hpA * this.hpY; this.hpX = raw; this.hpY = x; // high-pass
+      if (this.inst) x = raw;
       const ax = x < 0 ? -x : x; if (ax > this.peak) this.peak = ax;
-      if (this.gate) { // fade out the room between phrases
+      if (this.gate && !this.inst) { // fade out the room between phrases
         this.env = ax > this.env ? ax : this.env * 0.99985;
         const tg = this.env > 0.01 ? 1 : this.env < 0.005 ? 0.06 : this.gg;
         this.gg += (tg - this.gg) * (tg > this.gg ? 0.004 : 0.0003);
@@ -717,6 +740,7 @@ function send() {
   $('thickOut').textContent = +$('thick').value ? $('thick').value : 'off'; $('echoOut').textContent = +$('echo').value ? $('echo').value : 'off';
   $('bpmOut').textContent = $('bpm').value + ' BPM'; $('syncOut').textContent = $('sync').value + ' ms';
   try { localStorage.vb = JSON.stringify({ ref: refMidi, scale: $('scale').value }); } catch {}
+  if (typeof keyChanged === 'function') keyChanged();
   const S = cur(); S.pitch = +$('pitch').value; S.tune = +$('tune').value; S.verb = +$('verb').value; S.thick = +$('thick').value; S.echo = +$('echo').value;
   if (!ctx) return;
   master.gain.setTargetAtTime(Math.pow($('vol').value / 100, 2) * 1.4, ctx.currentTime, 0.03);
@@ -733,6 +757,7 @@ function apply(S) { // push one channel's settings to its engine
   let voices = S.preset.voices;
   if (!voices.length && S.pitch) voices = [lead()];
   if (th > 0) voices = [...voices, d(0, -1, th * 0.7, 16, { cents: -11 }), d(0, 1, th * 0.7, 25, { cents: 11 })];
+  if (S.inst) { c.node.port.postMessage({ type:'params', key:0, scale:SCALES.chromatic, gate:false, inst:true, tune:0, shift:0, dry:1, voices:[] }); return; }
   c.node.port.postMessage({ type:'params', key:+$('key').value, scale:SCALES[$('scale').value], gate: $('gate').checked,
     tune: S.tune / 100, shift: S.pitch, dry: S.preset.dry || 0, voices });
 }
@@ -742,6 +767,7 @@ function loadUI(S) { // show a channel's settings on the pads and sliders
   send();
 }
 function choose(p) {
+  if (cur().inst) return; // an instrument layer keeps its own sound
   const S = cur(); if (p.echo != null) $('echo').value = p.echo; else if (S.preset.echo != null) $('echo').value = 0; // sounds that bring their own echo take it away with them
   S.preset = p; $('tune').value = p.tune; $('verb').value = p.verb;
   document.querySelectorAll('.pad').forEach(b => b.setAttribute('aria-pressed', b.dataset.id === p.id));
@@ -898,7 +924,7 @@ function record() {
   const sr = ctx.sampleRate, first = !tracks.length;
   if (first) grid = $('metro').checked;
   const click = grid && $('msound').checked; // silent takes are still cut to the beat
-  const T = newSet({ ...(mode === 'live' ? liveS : cur()), len: 0, vol: 100, mute: false, solo: false, name: 'Layer ' + (++trackN), synced: !first || click, clips: [], mutes: [], loop: true, raw: null, cv: null, row: null });
+  const T = newSet({ ...(mode === 'live' || cur().inst ? liveS : cur()), inst: null, part: null, len: 0, vol: 100, mute: false, solo: false, name: 'Layer ' + (++trackN), synced: !first || click, clips: [], mutes: [], loop: true, raw: null, cv: null, row: null });
   T.lat = T.synced ? latency() : 0; // how late this take will land; its piece is slid earlier by this much
   makeChannel(T); T.ch.node.port.postMessage({ type: 'mode', mode: 'tape' });
   src.connect(T.ch.node);
@@ -909,7 +935,7 @@ function record() {
   tracks.push(T); recT = T; stopping = false; playing = !first;
   apply(T); renderTracks(); metroSync(true);
 }
-function stopRec() { if (recT && !stopping) { stopping = true; tcmd(recT, { cmd: 'recstop' }); } }
+function stopRec() { if (recT && !stopping) { stopping = true; if (recT.inst) finishInst(recT); else tcmd(recT, { cmd: 'recstop' }); } }
 function finishRec(T, s) {
   recT = null; stopping = false; try { src.disconnect(T.ch.node); } catch {}
   const sr = ctx.sampleRate, first = !unit, used = s.tlen - T.lat;
@@ -1164,10 +1190,16 @@ function tick() { // keep the transport button, ring and hints current
   $('render').disabled = !tracks.length || !!recT || rendering; $('render').textContent = rendering ? 'Saving…' : 'Save the mix';
   $('tapeHint').textContent = counting ? 'Four clicks, then sing.'
     : first ? `Recording… ${Math.max(0, fr / sr).toFixed(0)}s. Press Space to stop.`
+    : recT && recT.inst ? `Recording your playing… ${Math.max(0, fr / sr).toFixed(0)}s. Press Space when you are done.`
     : recT ? `Recording a layer… ${Math.max(0, fr / sr).toFixed(0)}s. Sing as long as you like, then press Space.`
     : tracks.length ? (mode === 'live' ? 'Tap a layer to change its sound. Tap "Your live voice" to change the sound you sing with next.' : 'Tap a layer to select it; the sounds and sliders above change that layer only. Its recording is on the track below it.')
     : mode === 'live' ? 'Press Space and sing. You hear yourself as you record.' : "Press Space and sing. You won't hear yourself while recording.";
   editBar(); if ((playing || recT) && !drag) drawAll(); // moving play line
+  $('irec').textContent = recT && recT.inst ? 'Stop recording' : 'Record what I play'; $('irec').classList.toggle('recording', !!(recT && recT.inst));
+  $('irec').disabled = (recT && !recT.inst) || rendering || (!recT && tracks.length >= 8);
+  const noGrid = !!unit && !grid; $('iadd').disabled = !!recT || rendering || tracks.length >= 8 || noGrid;
+  $('iaddHint').textContent = noGrid ? 'Ready-made parts need the metronome, and these layers were recorded without it. You can still play and record the instrument yourself.'
+    : 'A ready-made part in your key and tempo, added as a layer that repeats. Change the Starting note later and it follows.';
   const locked = !!unit;
   $('bpm').disabled = locked && grid; $('metro').disabled = locked; $('msound').disabled = !$('metro').checked || (locked && !grid);
   $('metroHint').textContent = (mode === 'live' && $('metro').checked && (!locked || grid) ? 'Live: the click keeps going while Hear the click is ticked. ' : '') + ( !locked ? 'When you record: four clicks, then go. Each layer is cut to a whole number of four-counts. Short layers repeat under long ones. Untick Hear the click to record in silence; the cut still happens.'
@@ -1216,6 +1248,7 @@ function onStatus(S, s) {
   const focus = mode === 'live' ? liveS : recT || (playing && sel) || liveS; // whose pitch and level the meter shows
   if (s.type === 'take') { S.raw = s.buf; return; }
   if (S === recT && s.armed && s.ts !== 'rec') finishRec(S, s);
+  if (S.inst) return; // instruments have no pitch to show
   if (S !== focus) return;
   const lv = $('level'); lv.style.width = Math.min(100, Math.sqrt(s.peak) * 110) + '%'; lv.classList.toggle('hot', s.peak > 0.9);
   const voiced = s.midi > 0, nt = $('note'), nd = $('needle');
@@ -1307,10 +1340,241 @@ function saveWav(slot, name) {
     a.download = name; a.textContent = 'Download'; slot.replaceChildren(a); a.click();
 }
 
+// ---- instruments: piano, keys, guitar, bass and drums that follow the key, as layers like any other ----
+const INST = { piano: 'Piano', keys: 'Keys', guitar: 'Guitar', bass: 'Bass', drums: 'Drums' };
+const instPreset = n => ({ id: 'inst', name: INST[n], tune: 0, verb: 18, dry: 1, voices: [] });
+let curInst = 'piano', chordMode = true, noteCache = {}, instOut = null, lastSig = '';
+const scaleOff = () => $('scale').value === 'minor' ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11];
+const degSemi = deg => { const o = scaleOff(); return 12 * Math.floor(deg / 7) + o[mod(deg, 7)]; };
+function chordOf(deg) { // the three notes of the chord on a step of the scale; the one sour chord is swapped for its neighbour
+  if (degSemi(deg + 4) - degSemi(deg) === 6) deg -= 2;
+  return [deg, deg + 2, deg + 4];
+}
+const chordName = deg => { const c = chordOf(deg); return NOTES[mod(+$('key').value + degSemi(c[0]), 12)] + (degSemi(c[1]) - degSemi(c[0]) === 3 ? 'm' : ''); };
+const fit = (pc, lo) => lo + mod(pc - lo, 12); // a note name, placed in the octave that starts at lo
+function evNotes(inst, ev) { // one thing played -> the notes that sound
+  const key = +$('key').value, sr = ctx.sampleRate, oct = 12 * (ev.oct || 0);
+  if (ev.k === 'd') return [{ id: 'd:' + ev.drum, dt: 0, g: ev.v }];
+  if (inst === 'bass') return [{ id: 'bass:' + (ev.k === 'n' ? fit(key, 28) + degSemi(ev.deg) : fit(key + degSemi(chordOf(ev.deg)[0]), 28) + oct), dt: 0, g: ev.v }];
+  if (ev.k === 'n') return [{ id: inst + ':' + (fit(key, 53) + degSemi(ev.deg)), dt: 0, g: ev.v }];
+  const pcs = chordOf(ev.deg).map(d => key + degSemi(d));
+  if (ev.k === 'b') return [{ id: inst + ':' + fit(pcs[0], inst === 'guitar' ? 40 : 36), dt: 0, g: ev.v * 0.9 }];
+  let tones = pcs.map(p => fit(p, inst === 'guitar' ? 52 : 55) + oct).sort((a, b) => a - b); // always the same octave, so chords flow into each other
+  if (inst === 'guitar') tones = [fit(pcs[0], 40) + oct, ...tones, tones[0] + 12];
+  else if (ev.bass) tones.unshift(fit(pcs[0], 36));
+  const gap = inst === 'guitar' ? 0.017 : 0.005, n = tones.length;
+  return tones.map((m, i) => ({ id: inst + ':' + m, dt: Math.round((ev.up ? n - 1 - i : i) * gap * sr), g: ev.v * 0.5 }));
+}
+// -- the sounds themselves, made from scratch --
+let seed = 1; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2147483648 - 1;
+function finish(o, peak, att) { // fade in and out, set the level
+  const sr = ctx.sampleRate, a = Math.round(att * sr), f = Math.round(0.03 * sr); let mx = 1e-9;
+  for (let i = 0; i < a; i++) o[i] *= i / a;
+  for (let i = 0; i < f; i++) o[o.length - 1 - i] *= i / f;
+  for (let i = 0; i < o.length; i++) if (Math.abs(o[i]) > mx) mx = Math.abs(o[i]);
+  for (let i = 0; i < o.length; i++) o[i] *= peak / mx;
+  return o;
+}
+function synPiano(m) {
+  const sr = ctx.sampleRate, f = hz(m), n = Math.round((m < 55 ? 3.4 : m < 72 ? 2.8 : 2) * sr), o = new Float32Array(n);
+  for (let k = 1; k <= 14; k++) {
+    const fk = f * k * Math.sqrt(1 + 0.00012 * k * k); if (fk > 8500) break; // strings are a little sharp up high
+    const dec = (0.9 + 0.32 * k) * Math.sqrt(f / 220), two = k <= 5 ? 2 : 1;
+    for (let st = 0; st < two; st++) { // two strings a hair apart give the slow shimmer
+      const w = 2 * Math.PI * fk * (two === 2 ? (st ? 1.0005 : 0.9995) : 1) / sr, c = Math.cos(w), sn = Math.sin(w), ed = Math.exp(-dec / sr);
+      let s = 0, co = 1, e = Math.pow(k, -1.25) / two;
+      for (let i = 0; i < n; i++) { o[i] += s * e; const s2 = s * c + co * sn; co = co * c - s * sn; s = s2; e *= ed; }
+    }
+  }
+  seed = m; let lp = 0; const h = Math.round(0.02 * sr);
+  for (let i = 0; i < h; i++) { lp += 0.2 * (rnd() - lp); o[i] += lp * 0.25 * (1 - i / h); } // the hammer
+  return finish(o, 0.5, 0.002);
+}
+function synKeys(m) {
+  const sr = ctx.sampleRate, f = hz(m), n = Math.round(2.6 * sr), o = new Float32Array(n), w = 2 * Math.PI * f / sr, br = Math.sqrt(Math.min(1, 300 / f)), bell = 14 * f < 0.4 * sr;
+  for (let i = 0; i < n; i++) { const t = i / sr;
+    o[i] = Math.sin(w * i + (1.5 * Math.exp(-t * 6) + 0.25) * br * Math.sin(w * i)) * Math.exp(-t * 1.5) + (bell ? 0.1 * Math.sin(14 * w * i) * Math.exp(-t * 25) : 0); }
+  return finish(o, 0.45, 0.003);
+}
+function synString(m, bright, soft, tau, dur, sine) { // a plucked string: a burst of noise going round a loop that slowly dulls
+  const sr = ctx.sampleRate, f = hz(m), target = sr / f, N = Math.floor(target - soft - 0.1), d = target - soft - N, a = (1 - d) / (1 + d);
+  const line = new Float32Array(N), n = Math.round(dur * sr), o = new Float32Array(n), g = Math.exp(-1 / (f * tau)), w = 2 * Math.PI * f / sr;
+  seed = m * 7 + 1; let lp = 0, mean = 0; const raw = new Float32Array(N);
+  for (let i = 0; i < N; i++) { lp += bright * (rnd() - lp); raw[i] = lp; }
+  const pk = Math.max(1, Math.round(N * 0.18));
+  for (let i = 0; i < N; i++) { line[i] = raw[i] - 0.6 * raw[(i + pk) % N]; mean += line[i] / N; }
+  for (let i = 0; i < N; i++) line[i] -= mean;
+  let p = 0, prev = 0, ax = 0, ay = 0;
+  for (let i = 0; i < n; i++) {
+    const x = line[p], y = ((1 - soft) * x + soft * prev) * g; prev = x;
+    const v = a * y + ax - a * ay; ax = y; ay = v; line[p] = v; if (++p >= N) p = 0;
+    o[i] = x + (sine ? sine * Math.sin(w * i) * Math.exp(-i / sr * 3.5) : 0);
+  }
+  return finish(o, 0.5, 0.001);
+}
+function synDrum(id) {
+  const sr = ctx.sampleRate, mk = (dur, fn) => { const o = new Float32Array(Math.round(dur * sr)); fn(o); return o; };
+  seed = 99; let lp = 0, lp2 = 0, ph = 0;
+  if (id === 'kick') return finish(mk(0.5, o => { for (let i = 0; i < o.length; i++) { const t = i / sr; ph += 2 * Math.PI * (45 + 110 * Math.exp(-t * 28)) / sr; o[i] = Math.sin(ph) * Math.exp(-t * 7) + (t < 0.004 ? rnd() * 0.4 : 0); } }), 0.85, 0.0005);
+  if (id === 'snare') return finish(mk(0.3, o => { for (let i = 0; i < o.length; i++) { const t = i / sr, x = rnd(); lp += 0.25 * (x - lp); o[i] = (x - lp) * Math.exp(-t * 20) * 0.8 + Math.sin(2 * Math.PI * (175 + 60 * Math.exp(-t * 40)) * t) * Math.exp(-t * 28) * 0.6; } }), 0.6, 0.0005);
+  if (id === 'hat' || id === 'ohat') return finish(mk(id === 'hat' ? 0.09 : 0.45, o => { for (let i = 0; i < o.length; i++) { const t = i / sr, x = rnd(); lp += 0.6 * (x - lp); const h1 = x - lp; lp2 += 0.6 * (h1 - lp2); o[i] = (h1 - lp2) * Math.exp(-t * (id === 'hat' ? 70 : 9)); } }), id === 'hat' ? 0.22 : 0.2, 0.0005);
+  return finish(mk(0.35, o => { for (let i = 0; i < o.length; i++) { const t = i / sr, x = rnd(); lp += 0.12 * (x - lp); lp2 += 0.45 * (x - lp - lp2); // clap: a few quick bursts, then a tail
+    const b = t < 0.03 ? Math.exp(-(t % 0.01) * 300) : Math.exp(-(t - 0.03) * 22); o[i] = lp2 * b; } }), 0.5, 0.0005);
+}
+function noteData(id) {
+  if (noteCache[id]) return noteCache[id];
+  const [inst, x] = id.split(':');
+  return noteCache[id] = inst === 'd' ? synDrum(x) : inst === 'piano' ? synPiano(+x) : inst === 'keys' ? synKeys(+x)
+    : inst === 'bass' ? synString(+x, 0.3, 0.5, 1.3, 2.2, 0.5) : synString(+x, 0.75, 0.35, 1.8, 3, 0);
+}
+function playNow(inst, ev) { // hear it straight away
+  if (!ctx) return;
+  if (!instOut) { instOut = ctx.createGain(); instOut.gain.value = 0.9; instOut.connect(master); const v = ctx.createGain(); v.gain.value = 0.12; instOut.connect(v).connect(verbNode); }
+  for (const nt of evNotes(inst, ev)) {
+    const d = noteData(nt.id), buf = d.ab || (d.ab = (() => { const b = ctx.createBuffer(1, d.length, ctx.sampleRate); b.copyToChannel(d, 0); return b; })());
+    const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buf; g.gain.value = nt.g; s.connect(g).connect(instOut); s.start(ctx.currentTime + nt.dt / ctx.sampleRate);
+  }
+}
+function renderPart(part, len) { // everything that was played, as one stretch of sound
+  const o = new Float32Array(len);
+  for (const ev of part.events) for (const nt of evNotes(part.inst, ev)) {
+    const d = noteData(nt.id), at = mod(Math.round(ev.t) + nt.dt, len);
+    for (let i = 0, j = at; i < d.length; i++) { o[j] += d[i] * nt.g; if (++j >= len) j = 0; } // a note still ringing at the end carries on round the loop
+  }
+  return o;
+}
+function makePart(T, inst, events) {
+  T.part = { inst, events, src: makeSrc(renderPart({ inst, events }, T.len)) };
+  T.clips = [{ src: T.part.src, s: 0, len: T.len, pos: 0, take: false }];
+}
+function keyChanged() { // the key moved: every instrument part is replayed in the new key, keeping any cuts and moves
+  const sig = $('key').value + $('scale').value; if (sig === lastSig) return; lastSig = sig;
+  if (!ctx) return;
+  let any = false;
+  tracks.forEach(T => { if (T.part && T.part.inst !== 'drums' && T.len) { Object.assign(T.part.src, makeSrc(renderPart(T.part, T.part.src.d.length))); any = true; } });
+  if (any) { loadAll(); drawAll(); }
+  instUI();
+}
+// -- ready-made parts --
+const DRUMSTYLES = { // 16 steps to a bar, two bars
+  'Boom bap': { kick: [0, 10, 16, 19, 26], snare: [4, 12, 20, 28], hat: 2 },
+  'Trap': { kick: [0, 6, 16, 19, 26], clap: [8, 24], hat: 1, ohat: [14], roll: true },
+  'Dance': { kick: [0, 4, 8, 12, 16, 20, 24, 28], clap: [4, 12, 20, 28], ohat: [2, 6, 10, 14, 18, 22, 26, 30] },
+  'Slow jam': { kick: [0, 10, 16, 22], snare: [8, 24], hat: 2 },
+  'Reggaeton': { kick: [0, 4, 8, 12, 16, 20, 24, 28], snare: [3, 6, 11, 14, 19, 22, 27, 30], hat: 2 },
+};
+const PROGS = {
+  major: { 'Uplifting': [0, 4, 5, 3], 'Emotional': [5, 3, 0, 4], 'Classic': [0, 5, 3, 4], 'Smooth': [1, 4, 0, 5], 'Simple': [0, 3, 0, 4] },
+  minor: { 'Epic': [0, 5, 2, 6], 'Moody': [0, 3, 0, 4], 'Driving': [0, 6, 5, 6], 'Rising': [5, 6, 0, 0], 'Sad': [0, 5, 3, 4] },
+};
+const progs = () => PROGS[$('scale').value === 'minor' ? 'minor' : 'major'];
+function autoEvents(inst, style) {
+  const st = beatLen() / 4, ev = [];
+  if (inst === 'drums') {
+    const p = DRUMSTYLES[style] || DRUMSTYLES['Boom bap'];
+    for (const dr of ['kick', 'snare', 'clap', 'ohat']) (p[dr] || []).forEach(s => ev.push({ k: 'd', drum: dr, t: s * st, v: dr === 'ohat' ? 0.7 : 0.95 }));
+    if (p.hat) for (let s = 0; s < 32; s += p.hat) if (!(p.roll && s >= 30)) ev.push({ k: 'd', drum: 'hat', t: s * st, v: s % 4 === 0 ? 0.8 : s % 2 === 0 ? 0.55 : 0.4 });
+    if (p.roll) for (let s = 30; s < 32; s += 0.5) ev.push({ k: 'd', drum: 'hat', t: s * st, v: 0.45 + (s - 30) * 0.2 });
+    return { events: ev, bars: 2 };
+  }
+  const pr = progs()[style] || Object.values(progs())[0];
+  const PAT = { // [step, kind, loudness, extra]
+    piano: [[0, 'b', 0.9], [8, 'b', 0.7], [0, 'c', 0.85], [6, 'c', 0.55], [12, 'c', 0.65]],
+    keys: [[0, 'c', 0.85, { bass: true }], [10, 'c', 0.55]],
+    guitar: [[0, 'c', 0.9], [4, 'c', 0.6], [6, 'c', 0.5, { up: true }], [10, 'c', 0.55, { up: true }], [12, 'c', 0.7], [14, 'c', 0.5, { up: true }]],
+    bass: [[0, 'b', 0.95], [6, 'b', 0.7], [8, 'b', 0.85], [14, 'b', 0.7, { oct: 1 }]],
+  }[inst];
+  pr.forEach((deg, bar) => PAT.forEach(([s, k, v, x]) => ev.push({ k, deg, v, t: (bar * 16 + s) * st, ...x })));
+  return { events: ev, bars: 4 };
+}
+function instTrack(inst) { // an empty layer for an instrument
+  const T = newSet({ preset: instPreset(inst), verb: 18, len: 0, name: INST[inst] + ' ' + (++trackN), inst, synced: false, lat: 0, events: [], clips: [], mutes: [], loop: true, raw: null, cv: null, row: null });
+  makeChannel(T); T.ch.node.port.postMessage({ type: 'mode', mode: 'tape' });
+  return T;
+}
+function addAuto() { // drop a ready-made part into the song
+  if (!ctx || recT || rendering || tracks.length >= 8) return;
+  if (!tracks.length) { grid = true; $('metro').checked = true; unit = 4 * beatLen(); } else if (!grid) return;
+  const { events, bars } = autoEvents(curInst, $('istyle').value), T = instTrack(curInst);
+  T.len = bars * 4 * beatLen(); makePart(T, curInst, events);
+  tracks.push(T); apply(T); loadAll(); if (!playing) playAll();
+  sel = mode === 'live' ? null : T; selClip = null; loadUI(cur()); renderTracks();
+}
+function recordInst() { // record what you play on the keys as a layer
+  if (recT) { stopRec(); return; }
+  if (!ctx || rendering || tracks.length >= 8) return;
+  const sr = ctx.sampleRate, first = !tracks.length;
+  if (first) grid = $('metro').checked;
+  const click = grid && $('msound').checked, T = instTrack(curInst);
+  t0 = frameNow() + Math.round(0.1 * sr) + (click ? 4 * beatLen() : 0);
+  if (click && mFree && mBase != null) { const b = beatLen(); t0 = mBase + Math.ceil((frameNow() + 0.2 * sr - mBase) / b) * b + 4 * b; }
+  tracks.forEach(x => tcmd(x, { cmd: 'play', t0, loopLen: total(), off: 0 }));
+  tracks.push(T); recT = T; stopping = false; playing = !first;
+  apply(T); renderTracks(); metroSync(true);
+}
+function finishInst(T) {
+  recT = null; stopping = false;
+  const sr = ctx.sampleRate, first = !unit, used = frameNow() - t0, late = Math.round((ctx.outputLatency || 0) * sr);
+  if (used < 0.3 * sr || !T.events.length) { removeTrack(T); return; }
+  if (first) unit = grid ? 4 * beatLen() : used;
+  T.len = first && !grid ? unit : fitLength(used / unit) * unit;
+  const q = grid ? beatLen() / (T.inst === 'drums' ? 4 : 2) : 0, seen = {}; // nudge every note onto the count
+  const events = T.events.map(e => ({ ...e, t: q ? Math.round((e.t - late) / q) * q : Math.max(0, e.t - late) }))
+    .filter(e => { const id = [e.t, e.k, e.deg, e.drum, e.oct].join(); if (e.t < 0 || e.t >= T.len || seen[id]) return false; return seen[id] = true; });
+  if (!events.length) { removeTrack(T); return; }
+  makePart(T, T.inst, events);
+  if (first && !grid) { loadAll(); playAll(); } else { playing = true; loadAll(); }
+  sel = mode === 'live' ? null : T; selClip = null; loadUI(cur()); renderTracks(); metroSync();
+}
+// -- playing it on the computer keyboard: every key is in the key, so there are no wrong notes --
+const ROWS = ['zxcvbnm,./', 'asdfghjkl;', 'qwertyuiop'], DRUMKEYS = { a: 'kick', s: 'snare', d: 'hat', f: 'ohat', g: 'clap', j: 'kick', k: 'snare', l: 'hat' };
+function keyEv(ch, inst) {
+  if (inst === 'drums') return DRUMKEYS[ch] ? { k: 'd', drum: DRUMKEYS[ch], v: 0.95 } : null;
+  for (let r = 0; r < 3; r++) { const i = ROWS[r].indexOf(ch); if (i < 0 || ch === '') continue;
+    return chordMode && inst !== 'bass' ? { k: 'c', deg: i, oct: r - 1, v: 0.85, bass: inst !== 'guitar' && r < 2 } : { k: 'n', deg: i + 7 * (r - 1), v: 0.85 }; }
+  return null;
+}
+function strike(ev) { // a key was pressed
+  const inst = recT && recT.inst ? recT.inst : curInst;
+  playNow(inst, ev);
+  if (recT && recT.inst) recT.events.push({ ...ev, t: frameNow() - t0 });
+  const cap = [...document.querySelectorAll('#ikeys button')].find(b => b._ev && b._ev.k === ev.k && b._ev.deg === ev.deg && b._ev.drum === ev.drum && (b._ev.oct || 0) === (ev.oct || 0));
+  if (cap) { cap.classList.add('hit'); setTimeout(() => cap.classList.remove('hit'), 120); }
+}
+function instUI() {
+  document.querySelectorAll('#instSel button').forEach(b => b.setAttribute('aria-pressed', b.dataset.i === curInst));
+  document.querySelectorAll('#imode button').forEach(b => b.setAttribute('aria-pressed', (b.dataset.c === '1') === chordMode));
+  $('imode').hidden = curInst === 'drums' || curInst === 'bass';
+  const names = curInst === 'drums' ? Object.keys(DRUMSTYLES) : Object.keys(progs()), was = $('istyle').value;
+  $('istyle').innerHTML = ''; names.forEach(n => $('istyle').add(new Option(curInst === 'drums' ? n : n + ' chords', n))); if (names.includes(was)) $('istyle').value = was;
+  const box = $('ikeys'); box.innerHTML = '';
+  const caps = curInst === 'drums' ? [['A', 'Kick'], ['S', 'Snare'], ['D', 'Hat'], ['F', 'Open hat'], ['G', 'Clap']].map(([k, n]) => [k, n, keyEv(k.toLowerCase(), 'drums')])
+    : [...'ASDFGHJK'].map((k, i) => { const ev = keyEv(k.toLowerCase(), curInst); return [k, ev.k === 'c' ? chordName(i) : NOTES[mod(+$('key').value + degSemi(i), 12)], ev]; });
+  caps.forEach(([k, n, ev]) => { const b = document.createElement('button'); b.className = 'cap'; b.innerHTML = `<kbd>${k}</kbd><b>${n}</b>`; b._ev = ev; b.onpointerdown = e => { e.preventDefault(); strike(ev); }; box.appendChild(b); });
+  if (ctx && $('instPanel').open) warm();
+}
+let warmT = 0;
+function warm() { // get the notes ready ahead of time, so the first press of each is instant
+  const my = ++warmT, ids = new Set();
+  const evs = curInst === 'drums' ? Object.values(DRUMKEYS).map(d => ({ k: 'd', drum: d, v: 1 })) : [...ROWS.join('')].map(ch => keyEv(ch, curInst)).filter(Boolean);
+  evs.forEach(ev => evNotes(curInst, ev).forEach(n => ids.add(n.id)));
+  const todo = [...ids].filter(id => !noteCache[id]);
+  (function step() { if (my !== warmT || !todo.length) return; noteData(todo.shift()); setTimeout(step, 0); })();
+}
+document.querySelectorAll('#instSel button').forEach(b => b.onclick = () => { curInst = b.dataset.i; instUI(); });
+document.querySelectorAll('#imode button').forEach(b => b.onclick = () => { chordMode = b.dataset.c === '1'; instUI(); });
+$('iadd').onclick = addAuto; $('irec').onclick = recordInst;
+$('instPanel').ontoggle = () => instUI();
+instUI();
+
 // ---- keys ----
 addEventListener('keydown', e => {
   if (!vox || e.target.tagName === 'SELECT') return;
   const ed = tracks.length, k = e.key.toLowerCase();
+  if ($('instPanel').open && !e.metaKey && !e.ctrlKey && e.target.tagName !== 'INPUT') { // the letter keys are the instrument
+    const ev = keyEv(k, recT && recT.inst ? recT.inst : curInst);
+    if (ev) { e.preventDefault(); if (!e.repeat) strike(ev); return; }
+  }
   if (e.metaKey || e.ctrlKey) {
     if (!ed) return;
     if (k === 'z') { e.preventDefault(); undoEdit(); } else if (k === 'c' && selClip) { e.preventDefault(); copyClip(); } else if (k === 'v' && clipboard) { e.preventDefault(); pasteClip(); }
