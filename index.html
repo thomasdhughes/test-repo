@@ -281,6 +281,7 @@ a.dl{color:var(--accent)}
       </div>
       <div class="btnrow" style="align-items:center">
         <button class="btn" id="emute">Mute 4 counts at the line</button>
+        <button class="btn" id="eend">End this layer at the line</button>
         <button class="btn" id="edouble">Make this layer twice as long</button>
         <button class="btn" id="efix" hidden>Line up new layers like this one</button>
         <label id="beatwrap" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="beatmove" checked> Stick to the beat</label>
@@ -896,8 +897,7 @@ function removeTrack(T) {
   loadUI(cur()); renderTracks(); metroSync();
 }
 function lenText(T) {
-  const n = Math.round(T.len / unit);
-  return grid ? n * 4 + ' counts' : (T.len / ctx.sampleRate).toFixed(1) + 's';
+  return grid ? Math.round(T.len / beatLen()) + ' counts' : (T.len / ctx.sampleRate).toFixed(1) + 's';
 }
 function renderTracks() {
   const box = $('tracks'); box.innerHTML = '';
@@ -1078,6 +1078,19 @@ function muteAt() { // silence this layer for four counts from the line; on a mu
   load(T); drawAll();
 }
 $('emute').onclick = muteAt;
+function endAt() { // the layer stops (and, if it repeats, starts over) at the line; anything after it is dropped
+  const T = editable(), N = cursorT; if (!T || N == null || N < 0.25 * ctx.sampleRate) return;
+  snap();
+  const P = per(T), out = [];
+  for (const c of T.clips) { // unwrap pieces that run round the end, then trim to the new end
+    const n = Math.min(c.len, P), p = mod(c.pos, P), a = Math.min(n, P - p);
+    for (const q of [{ ...c, pos: p, len: a, take: false }, { ...c, s: c.s + a, pos: 0, len: n - a, take: false }])
+      if (q.len > 0 && q.pos < N) { q.len = Math.min(q.len, N - q.pos); out.push(q); }
+  }
+  T.clips = out; T.len = N; selClip = null; loadAll();
+  cursorT = Math.min(cursorT, total() - 1); renderTracks();
+}
+$('eend').onclick = endAt;
 const fixOf = c => c && c.take && c.s === 0 ? Math.round(-c.pos / ctx.sampleRate * 1000) : -1; // how late this take really was, in ms
 $('esplit').onclick = splitAt; $('ecopy').onclick = copyClip; $('epaste').onclick = pasteClip; $('edel').onclick = delClip; $('eundo').onclick = undoEdit;
 $('eleft').onclick = () => nudge(-1); $('eright').onclick = () => nudge(1);
@@ -1091,6 +1104,7 @@ function editBar() {
   $('esplit').disabled = !T || cursorT == null; $('ecopy').disabled = $('edel').disabled = $('eleft').disabled = $('eright').disabled = !selClip;
   $('epaste').disabled = !T || !clipboard; $('eundo').disabled = !hist.length; $('edouble').disabled = !T || T.len * 2 > ctx.sampleRate * 110;
   $('beatwrap').hidden = !grid;
+  $('eend').disabled = !T || cursorT == null || cursorT < 0.25 * ctx.sampleRate || cursorT === T.len;
   $('emute').disabled = !T || cursorT == null; $('emute').textContent = muteIdx(T) >= 0 ? 'Bring it back here' : grid ? 'Mute 4 counts at the line' : 'Mute a stretch at the line';
   const ms = fixOf(selClip); $('efix').hidden = !(ms >= 0 && ms <= 500 && ms !== +$('sync').value);
   $('edithint').textContent = selClip ? `This piece is selected. Drag it, or nudge it with the arrow keys${$('efix').hidden ? '' : '. Once it sounds in time, press "Line up new layers like this one" so the next ones land right by themselves'}.`
