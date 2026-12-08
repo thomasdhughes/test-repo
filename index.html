@@ -241,16 +241,15 @@ a.dl{color:var(--accent)}
   <section class="panel" id="metroPanel">
     <div class="keyrow">
       <label id="metroWrap" style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="metro"> Metronome</label>
-      <label id="lmetroWrap" style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="lmetro"> Metronome</label>
       <input type="range" id="bpm" min="50" max="200" value="90" class="grow" aria-label="Tempo">
       <output id="bpmOut" style="font:12px var(--mono);color:var(--dim);min-width:8ch;text-align:right"></output>
       <label id="msoundWrap" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="msound" checked> Hear the click</label>
     </div>
     <div id="beats" hidden><i>1</i><i>2</i><i>3</i><i>4</i><span id="beatLbl"></span></div>
-    <div class="hint" id="metroHint">When you record: four clicks, then go. Each layer is cut to 1, 2, 4 or 8 bars so they all line up. Untick Hear the click to record in silence; the cut still happens.</div>
+    <div class="hint" id="metroHint">When you record: four clicks, then go. Each layer is cut to a whole number of four-counts. Short layers repeat under long ones. Untick Hear the click to record in silence; the cut still happens.</div>
   </section>
 
-  <section class="panel" id="tapePanel" hidden>
+  <section class="panel" id="tapePanel">
     <div class="looper">
       <button class="loopbtn" id="tape" aria-label="Record, play or stop">
         <svg viewBox="0 0 104 104"><circle class="track" cx="52" cy="52" r="46"/><circle class="prog" id="tprog" cx="52" cy="52" r="46"/></svg>
@@ -281,9 +280,10 @@ a.dl{color:var(--accent)}
         <button class="btn" id="ezin">+ Zoom</button>
       </div>
       <div class="btnrow" style="align-items:center">
+        <button class="btn" id="emute">Mute 4 counts at the line</button>
         <button class="btn" id="edouble">Make this layer twice as long</button>
         <button class="btn" id="efix" hidden>Line up new layers like this one</button>
-        <label id="beatwrap" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="beatmove"> Stick to the beat</label>
+        <label id="beatwrap" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="beatmove" checked> Stick to the beat</label>
       </div>
       <div class="hint" id="edithint" style="margin:0">Drag a piece to slide it earlier or later. Click to drop the line; Cut splits the piece there, Paste lands there.</div>
     </div>
@@ -297,7 +297,7 @@ a.dl{color:var(--accent)}
     </details>
   </section>
 
-  <section class="panel" id="loopPanel">
+  <section class="panel" id="loopPanel" hidden>
     <div class="looper">
       <button class="loopbtn" id="loop" aria-label="Loop">
         <svg viewBox="0 0 104 104"><circle class="track" cx="52" cy="52" r="46"/><circle class="prog" id="prog" cx="52" cy="52" r="46"/></svg>
@@ -658,7 +658,7 @@ let mode = 'live';
 const newSet = (o = {}) => ({ preset: PRESETS[2], pitch: 0, tune: 100, verb: 22, thick: 0, echo: 0, vol: 100, mute: false, solo: false, ...o });
 const liveS = newSet();
 let tracks = [], sel = null, recT = null, stopping = false, playing = false, unit = 0, t0 = 0, grid = false, rendering = false, trackN = 0;
-const cur = () => (mode === 'tape' && sel) ? sel : liveS; // the settings the pads and sliders are editing
+const cur = () => sel || liveS; // the settings the pads and sliders are editing
 
 // ---- UI build ----
 const pad = (p, i, into) => {
@@ -689,7 +689,7 @@ function send() {
 }
 function apply(S) { // push one channel's settings to its engine
   const c = S.ch; if (!c) return;
-  const t = ctx.currentTime, anySolo = tracks.some(x => x.solo), heard = S === liveS || (anySolo ? S.solo : !S.mute);
+  const t = ctx.currentTime, anySolo = tracks.some(x => x.solo), heard = S === liveS ? !rendering : (anySolo ? S.solo : !S.mute); // your live voice stays out of a saved mix
   c.out.gain.setTargetAtTime(heard ? Math.pow(S.vol / 100, 2) : 0, t, 0.03);
   c.vs.gain.setTargetAtTime(Math.pow(S.verb / 100, 1.5) * 0.9, t, 0.05);
   c.es.gain.setTargetAtTime(Math.pow(S.echo / 100, 1.3) * 0.6, t, 0.05);
@@ -817,11 +817,11 @@ async function start() {
   setInterval(tick, 50);
 }
 function setMode(m) {
-  if (mode === 'tape' && m !== 'tape' && ctx) { if (recT) stopRec(); stopAll(); }
+  if (m !== mode && ctx) { if (recT) stopRec(); stopAll(); }
   mode = m;
   document.querySelectorAll('#mode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === m));
-  $('loopPanel').hidden = m !== 'live'; $('tapePanel').hidden = $('metroWrap').hidden = $('msoundWrap').hidden = m !== 'tape'; $('lmetroWrap').hidden = m !== 'live'; mBase = null;
-  $('hint').textContent = m === 'live' ? 'Pick a sound and sing.' : 'Record yourself, then switch sounds while it plays back.';
+  mBase = null;
+  $('hint').textContent = m === 'live' ? 'Pick a sound and sing. Record layers below to build a song.' : 'Record yourself, then switch sounds while it plays back.';
   if (vox) { vox.port.postMessage({ type: 'mode', mode: m }); loadUI(cur()); renderTracks(); metroSync(); }
 }
 document.querySelectorAll('#mode button').forEach(b => b.onclick = () => setMode(b.dataset.m));
@@ -845,16 +845,15 @@ const beatLen = () => Math.round(ctx.sampleRate * 60 / +$('bpm').value);
 const latency = () => Math.round(+$('sync').value / 1000 * ctx.sampleRate);
 const tcmd = (T, m) => T.ch.node.port.postMessage({ type: 'tape', ...m });
 const longest = () => tracks.reduce((m, T) => Math.max(m, T.len || 0), 0);
-// Loop lengths are always the base length x 1, 2, 4, 8..., so short and long loops keep meeting at the same point.
-function fitLength(n) { // n = how many base lengths were recorded
-  let p = 1; while (p * 2 <= n) p *= 2;          // largest power of two that fits
-  if (n - p > 0.4) p *= 2;                        // sang well past it: give the take the next size up
-  while (p > 1 && p * unit > ctx.sampleRate * 110) p /= 2;
+// The song is as long as the longest layer. Shorter layers repeat to fill it (or play once, if Repeat is off).
+function fitLength(n) { // n = how many base lengths (bars) were recorded -> a whole number of them
+  let p = Math.max(1, Math.floor(n)); if (n - p > 0.4) p++;   // sang well past a bar line: keep that bar too
+  while (p > 1 && p * unit > ctx.sampleRate * 110) p--;
   return p;
 }
 function playAll() {
   t0 = frameNow() + Math.round(0.08 * ctx.sampleRate);
-  tracks.forEach(T => tcmd(T, { cmd: 'play', t0, loopLen: T.len, off: 0 }));
+  tracks.forEach(T => tcmd(T, { cmd: 'play', t0, loopLen: total(), off: 0 }));
   playing = true; metroSync();
 }
 function stopAll() { tracks.forEach(T => tcmd(T, { cmd: 'stop' })); playing = false; metroSync(); }
@@ -863,12 +862,13 @@ function record() {
   const sr = ctx.sampleRate, first = !tracks.length;
   if (first) grid = $('metro').checked;
   const click = grid && $('msound').checked; // silent takes are still cut to the beat
-  const T = newSet({ ...cur(), len: 0, vol: 100, mute: false, solo: false, name: 'Layer ' + (++trackN), synced: !first || click, clips: [], raw: null, cv: null, row: null });
+  const T = newSet({ ...(mode === 'live' ? liveS : cur()), len: 0, vol: 100, mute: false, solo: false, name: 'Layer ' + (++trackN), synced: !first || click, clips: [], mutes: [], loop: true, raw: null, cv: null, row: null });
   T.lat = T.synced ? latency() : 0; // how late this take will land; its piece is slid earlier by this much
   makeChannel(T); T.ch.node.port.postMessage({ type: 'mode', mode: 'tape' });
   src.connect(T.ch.node);
   t0 = frameNow() + Math.round(0.1 * sr) + (click ? 4 * beatLen() : 0); // four clicks first, if the metronome is on
-  tracks.forEach(x => tcmd(x, { cmd: 'play', t0, loopLen: x.len, off: 0 })); // the other layers start from the top
+  if (click && mFree && mBase != null) { const b = beatLen(); t0 = mBase + Math.ceil((frameNow() + 0.2 * sr - mBase) / b) * b + 4 * b; } // the click is already running: stay on its beat
+  tracks.forEach(x => tcmd(x, { cmd: 'play', t0, loopLen: total(), off: 0 })); // the other layers start from the top
   tcmd(T, { cmd: 'rec', t0, loopLen: 0, off: 0, max: sr * 120 });
   tracks.push(T); recT = T; stopping = false; playing = !first;
   apply(T); renderTracks(); metroSync(true);
@@ -882,8 +882,9 @@ function finishRec(T, s) {
   T.len = first && !grid ? unit : fitLength(used / unit) * unit;
   const so = makeSrc(T.raw); T.raw = null;
   T.clips = [{ src: so, s: 0, len: Math.min(so.d.length, T.len), pos: -T.lat, take: T.synced }];
-  load(T); if (first) playAll(); // otherwise it joins the loop in step
-  sel = T; selClip = null; loadUI(T); renderTracks(); metroSync();
+  if (first && !grid) { loadAll(); playAll(); }
+  else { playing = true; loadAll(); } // joins in step with the count that is already running (a longer take makes the song longer)
+  sel = mode === 'live' ? null : T; selClip = null; loadUI(cur()); renderTracks(); metroSync(); // Live: the pads go back to your live voice
 }
 function removeTrack(T) {
   if (T === recT) { recT = null; stopping = false; }
@@ -891,24 +892,33 @@ function removeTrack(T) {
   tracks = tracks.filter(x => x !== T); if (sel === T) sel = tracks[tracks.length - 1] || null;
   if (!tracks.length) { unit = 0; grid = false; playing = false; trackN = 0; hist = []; view = { z: 1, x0: 0 }; cursorT = null; }
   if (selClip && !tracks.some(x => x.clips.includes(selClip))) selClip = null;
+  loadAll();
   loadUI(cur()); renderTracks(); metroSync();
 }
 function lenText(T) {
   const n = Math.round(T.len / unit);
-  return grid ? n + (n === 1 ? ' bar' : ' bars') : (T.len / ctx.sampleRate).toFixed(1) + 's';
+  return grid ? n * 4 + ' counts' : (T.len / ctx.sampleRate).toFixed(1) + 's';
 }
 function renderTracks() {
   const box = $('tracks'); box.innerHTML = '';
+  if (mode === 'live' && tracks.length) { // the voice you are singing with right now; new layers are recorded with its sound
+    const row = document.createElement('div'); row.className = 'trk' + (sel ? '' : ' sel');
+    row.innerHTML = `<button class="tname"><b>Your live voice</b><span>${liveS.preset.name} · what you sing and record with next</span></button>`;
+    row.querySelector('.tname').onclick = () => { sel = null; selClip = null; loadUI(liveS); renderTracks(); };
+    box.appendChild(row);
+  }
   tracks.forEach(T => {
     const row = document.createElement('div'); row.className = 'trk' + (T === sel ? ' sel' : '') + (T === recT ? ' recg' : '');
     row.innerHTML = `<button class="tname"><b>${T.name}</b><span>${T === recT ? 'Recording…' : T.preset.name + ' · ' + lenText(T)}</span></button>
       <button class="btn sm${T.solo ? ' on' : ''}" data-a="solo" title="Hear only this layer">Solo</button>
+      <button class="btn sm${T.loop ? ' on' : ''}" data-a="loop" title="On: this layer repeats for the whole song. Off: it plays once and its pieces can sit anywhere in the song.">Repeat</button>
       <button class="btn sm${T.mute ? ' on' : ''}" data-a="mute" title="Silence this layer">Mute</button>
       <input type="range" min="0" max="100" value="${T.vol}" aria-label="${T.name} volume" title="Layer volume">
       <button class="btn sm" data-a="del" aria-label="Delete ${T.name}" title="Delete this layer">✕</button>${T === recT ? '' : '<canvas class="lane"></canvas>'}`;
     T.row = row; T.cv = row.querySelector('canvas'); if (T.cv) wireLane(T);
     row.querySelector('.tname').onclick = () => { if (T !== recT) { sel = T; loadUI(T); renderTracks(); } };
     row.querySelector('[data-a=solo]').onclick = () => { T.solo = !T.solo; send(); renderTracks(); };
+    if (T !== recT) row.querySelector('[data-a=loop]').onclick = () => { snap(); T.loop = !T.loop; load(T); renderTracks(); };
     row.querySelector('[data-a=mute]').onclick = () => { T.mute = !T.mute; send(); renderTracks(); };
     row.querySelector('[data-a=del]').onclick = () => removeTrack(T);
     row.querySelector('input').oninput = e => { T.vol = +e.target.value; apply(T); };
@@ -925,20 +935,31 @@ function makeSrc(d) { // a recording plus a small outline of it for drawing
   for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]), j = i >> 6; if (a > pk[j]) pk[j] = a; if (a > mx) mx = a; }
   return { d, pk, mx };
 }
-function load(T) { // lay the pieces out as one loop and hand it to the layer's engine
-  const L = T.len, buf = new Float32Array(L), F = 240;
+const per = T => T.loop ? T.len : total(); // how often a layer's pieces come round: its own length, or the whole song
+function load(T) { // lay the pieces out across the whole song and hand that to the layer's engine
+  const P = per(T), S = total(), one = new Float32Array(P), F = 240;
   for (const c of T.clips) {
-    const d = c.src.d, n = Math.min(c.len, L), p = mod(c.pos, L);
-    for (let i = 0; i < n; i++) { const e = Math.min(i, n - 1 - i); let j = p + i; if (j >= L) j -= L; // runs off the end: comes back round
-      buf[j] += d[c.s + i] * (e < F ? e / F : 1); }                                                     // tiny fade at each edge, so cuts never click
+    const d = c.src.d, n = Math.min(c.len, P), p = mod(c.pos, P);
+    for (let i = 0; i < n; i++) { const e = Math.min(i, n - 1 - i); let j = p + i; if (j >= P) j -= P; // runs off the end: comes back round
+      one[j] += d[c.s + i] * (e < F ? e / F : 1); }                                                     // tiny fade at each edge, so cuts never click
+  }
+  let buf = one;
+  if (P !== S) { buf = new Float32Array(S); for (let at = 0; at < S; at += P) buf.set(at + P <= S ? one : one.subarray(0, S - at), at); } // repeat to fill the song
+  for (const [a, b] of T.mutes) { // muted stretches, in song time
+    const A = Math.max(0, a), B = Math.min(S, b);
+    for (let i = Math.max(0, A - F); i < A; i++) buf[i] *= (A - i) / F;
+    buf.fill(0, A, B);
+    for (let i = B; i < Math.min(S, B + F); i++) buf[i] *= (i - B) / F;
   }
   T.ch.node.port.postMessage({ type: 'tape', cmd: 'load', buf }, [buf.buffer]);
-  if (playing && T !== recT) tcmd(T, { cmd: 'play', t0, loopLen: L, off: 0 });
+  if (playing && T !== recT) tcmd(T, { cmd: 'play', t0, loopLen: S, off: 0 });
 }
-function snap() { hist.push(tracks.filter(T => T !== recT).map(T => ({ T, len: T.len, clips: T.clips.map(c => ({ ...c })) }))); if (hist.length > 80) hist.shift(); }
+function loadAll() { tracks.forEach(T => { if (T !== recT && T.len) load(T); }); }
+function snap() { hist.push(tracks.filter(T => T !== recT).map(T => ({ T, len: T.len, loop: T.loop, mutes: T.mutes.map(m => [...m]), clips: T.clips.map(c => ({ ...c })) }))); if (hist.length > 80) hist.shift(); }
 function undoEdit() {
   const h = hist.pop(); if (!h) return;
-  h.forEach(x => { if (tracks.includes(x.T)) { x.T.len = x.len; x.T.clips = x.clips; load(x.T); } });
+  h.forEach(x => { if (tracks.includes(x.T)) { x.T.len = x.len; x.T.loop = x.loop; x.T.mutes = x.mutes; x.T.clips = x.clips; } });
+  loadAll();
   selClip = null; renderTracks();
 }
 const total = () => Math.max(longest(), 1), span = () => total() / view.z;
@@ -953,7 +974,7 @@ function drawLane(T) {
   const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1; if (!w) return;
   if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-  const sp = span(), v0 = view.x0, X = t => (t - v0) / sp * w, L = T.len;
+  const sp = span(), v0 = view.x0, X = t => (t - v0) / sp * w, L = per(T);
   const step = grid ? beatLen() : unit; // beat lines, or one line per base length
   for (let k = Math.ceil(v0 / step); k * step <= v0 + sp; k++) {
     const bar = !grid || k % 4 === 0; if (!bar && step / sp * w < 7) continue;
@@ -964,6 +985,11 @@ function drawLane(T) {
     for (const c of T.clips) { const p = mod(c.pos, L), n = Math.min(c.len, L);
       for (const st of [p, p - L]) if (st + n > 0) drawClip(g, c, n, X(k * L + st), w, h, sp); }
     g.restore();
+  }
+  for (const [a, b] of T.mutes) { // muted stretches
+    const xa = X(a), xb = X(Math.min(b, total())); g.fillStyle = 'rgba(20,18,26,.82)'; g.fillRect(xa, 0, xb - xa, h);
+    g.strokeStyle = '#ff5a6e'; g.lineWidth = 1; g.strokeRect(xa + 0.5, 1.5, xb - xa - 1, h - 3);
+    if (xb - xa > 44) { g.fillStyle = '#ff5a6e'; g.font = '600 11px system-ui'; g.fillText('muted', xa + 6, 14); }
   }
   if (cursorT != null) { g.fillStyle = '#ffb347'; g.fillRect(Math.round(X(cursorT)) - 1, 0, 2, h); }
   const fr = frameNow() - t0;
@@ -981,7 +1007,7 @@ function drawClip(g, c, n, x0, w, h, sp) {
     const hh = Math.max(0.5, m * sc); g.fillRect(x, h / 2 - hh, 1, hh * 2);
   }
 }
-function hit(T, t) { const L = T.len; for (let i = T.clips.length - 1; i >= 0; i--) { const c = T.clips[i]; if (mod(t - c.pos, L) < Math.min(c.len, L)) return c; } return null; }
+function hit(T, t) { const L = per(T); for (let i = T.clips.length - 1; i >= 0; i--) { const c = T.clips[i]; if (mod(t - c.pos, L) < Math.min(c.len, L)) return c; } return null; }
 const onBeat = t => grid && $('beatmove').checked ? Math.round(t / beatLen()) * beatLen() : Math.round(t);
 function wireLane(T) {
   const cv = T.cv, timeAt = e => view.x0 + (e.clientX - cv.getBoundingClientRect().left) / cv.clientWidth * span();
@@ -1008,11 +1034,11 @@ function wireLane(T) {
     else if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) { e.preventDefault(); view.x0 += e.deltaX / cv.clientWidth * span(); drawAll(); }
   }, { passive: false });
 }
-const editable = () => mode === 'tape' && sel && sel !== recT && sel.len ? sel : null;
+const editable = () => sel && sel !== recT && sel.len ? sel : null;
 const owner = c => tracks.find(T => T.clips.includes(c));
 function splitAt() {
   const T = editable(); if (!T || cursorT == null) return;
-  const L = T.len, under = c => { const k = mod(cursorT - c.pos, L); return k > 0 && k < Math.min(c.len, L) ? k : 0; };
+  const L = per(T), under = c => { const k = mod(cursorT - c.pos, L); return k > 0 && k < Math.min(c.len, L) ? k : 0; };
   const c = selClip && T.clips.includes(selClip) && under(selClip) ? selClip : [...T.clips].reverse().find(under);
   if (!c) return;
   const k = under(c); snap();
@@ -1023,8 +1049,9 @@ function copyClip() { if (selClip) clipboard = { ...selClip }; }
 function pasteClip() {
   const T = editable(); if (!T || !clipboard) return;
   snap();
-  const c = { ...clipboard, pos: cursorT || 0, len: Math.min(clipboard.len, T.len), take: false };
-  T.clips.push(c); selClip = c; cursorT = mod(c.pos + c.len, total()); // the line moves on, so pasting again lays the next one right after
+  const bl = beatLen(), ph = grid && $('beatmove').checked ? clipboard.pos - Math.round(clipboard.pos / bl) * bl : 0; // keep how it sat against the beat
+  const c = { ...clipboard, pos: (cursorT || 0) + ph, len: Math.min(clipboard.len, per(T)), take: false };
+  T.clips.push(c); selClip = c; cursorT = mod((cursorT || 0) + c.len, total()); // the line moves on, so pasting again lays the next one right after
   load(T); drawAll();
 }
 function delClip() { const T = selClip && owner(selClip); if (!T) return; snap(); T.clips = T.clips.filter(c => c !== selClip); selClip = null; load(T); drawAll(); }
@@ -1034,8 +1061,23 @@ function nudge(dir) {
 }
 function doubleLen() {
   const T = editable(); if (!T || T.len * 2 > ctx.sampleRate * 110) return;
-  snap(); T.clips.push(...T.clips.map(c => ({ ...c, pos: c.pos + T.len, take: false }))); T.len *= 2; load(T); renderTracks();
+  snap(); T.clips.push(...T.clips.map(c => ({ ...c, pos: c.pos + T.len, take: false }))); T.len *= 2; loadAll(); renderTracks();
 }
+const muteLen = () => grid ? 4 * beatLen() : unit;
+const muteIdx = T => T && cursorT != null ? T.mutes.findIndex(m => cursorT >= m[0] && cursorT < m[1]) : -1;
+function muteAt() { // silence this layer for four counts from the line; on a muted stretch, bring it back
+  const T = editable(); if (!T || cursorT == null) return;
+  snap();
+  const i = muteIdx(T);
+  if (i >= 0) T.mutes.splice(i, 1);
+  else {
+    const b = Math.min(total(), cursorT + muteLen()); T.mutes.push([cursorT, b]);
+    T.mutes.sort((x, y) => x[0] - y[0]); T.mutes = T.mutes.reduce((o, m) => { const l = o[o.length - 1]; if (l && m[0] <= l[1]) l[1] = Math.max(l[1], m[1]); else o.push(m); return o; }, []);
+    if (b < total()) cursorT = b; // the line moves on, so pressing again mutes the next four
+  }
+  load(T); drawAll();
+}
+$('emute').onclick = muteAt;
 const fixOf = c => c && c.take && c.s === 0 ? Math.round(-c.pos / ctx.sampleRate * 1000) : -1; // how late this take really was, in ms
 $('esplit').onclick = splitAt; $('ecopy').onclick = copyClip; $('epaste').onclick = pasteClip; $('edel').onclick = delClip; $('eundo').onclick = undoEdit;
 $('eleft').onclick = () => nudge(-1); $('eright').onclick = () => nudge(1);
@@ -1049,18 +1091,19 @@ function editBar() {
   $('esplit').disabled = !T || cursorT == null; $('ecopy').disabled = $('edel').disabled = $('eleft').disabled = $('eright').disabled = !selClip;
   $('epaste').disabled = !T || !clipboard; $('eundo').disabled = !hist.length; $('edouble').disabled = !T || T.len * 2 > ctx.sampleRate * 110;
   $('beatwrap').hidden = !grid;
+  $('emute').disabled = !T || cursorT == null; $('emute').textContent = muteIdx(T) >= 0 ? 'Bring it back here' : grid ? 'Mute 4 counts at the line' : 'Mute a stretch at the line';
   const ms = fixOf(selClip); $('efix').hidden = !(ms >= 0 && ms <= 500 && ms !== +$('sync').value);
   $('edithint').textContent = selClip ? `This piece is selected. Drag it, or nudge it with the arrow keys${$('efix').hidden ? '' : '. Once it sounds in time, press "Line up new layers like this one" so the next ones land right by themselves'}.`
-    : 'Drag a piece to slide it earlier or later. Click to drop the line; Cut splits the piece there, Paste lands there.';
+    : 'Click to drop the line. Cut splits the piece there, Paste lands there, Mute silences this layer for four counts from there. Drag a piece to move it.' + (grid ? ' Everything jumps to the beat while Stick to the beat is ticked; untick it for tiny timing moves.' : '');
 }
 $('tape').onclick = () => { if (rendering || !ctx) return; if (recT) stopRec(); else if (playing) stopAll(); else if (tracks.length) playAll(); else record(); };
 $('addlayer').onclick = () => record();
 $('sync').oninput = () => send();
 $('render').onclick = () => { // play the loop through once, as you hear it, and save it
   if (!tracks.length || recT || rendering) return;
-  rendering = true; stopAll(); takeChunks = []; tap.port.postMessage(true); playAll();
+  rendering = true; send(); stopAll(); takeChunks = []; tap.port.postMessage(true); playAll();
   setTimeout(() => { stopAll(); setTimeout(() => { tap.port.postMessage(false);
-    setTimeout(() => { saveWav($('dl2'), 'vocal-booth-mix.wav'); rendering = false; }, 150); }, 2500); }, longest() / ctx.sampleRate * 1000 + 80);
+    setTimeout(() => { saveWav($('dl2'), 'vocal-booth-mix.wav'); rendering = false; send(); }, 150); }, 2500); }, longest() / ctx.sampleRate * 1000 + 80);
 };
 function tick() { // keep the transport button, ring and hints current
   const sr = ctx.sampleRate, fr = frameNow() - t0, counting = recT && fr < 0, first = recT && !unit, loopLen = longest();
@@ -1073,33 +1116,29 @@ function tick() { // keep the transport button, ring and hints current
   $('tapeHint').textContent = counting ? 'Four clicks, then sing.'
     : first ? `Recording… ${Math.max(0, fr / sr).toFixed(0)}s. Press Space to stop.`
     : recT ? `Recording a layer… ${Math.max(0, fr / sr).toFixed(0)}s. Sing as long as you like, then press Space.`
-    : tracks.length ? 'Tap a layer to select it; the sounds and sliders above change that layer only. Its recording is on the track below it.'
-    : "Press Space and sing. You won't hear yourself while recording.";
-  editBar(); if (mode === 'tape' && (playing || recT) && !drag) drawAll(); // moving play line
-  const locked = !!unit && mode === 'tape';
-  $('bpm').disabled = (locked && grid) || (mode === 'live' && !!liveQ && loopState !== 'empty'); $('metro').disabled = locked; $('msound').disabled = !$('metro').checked || (locked && !grid);
-  $('metroHint').textContent = mode === 'live' ? (liveQ && loopState !== 'empty' ? 'Tempo is locked while this loop exists. ' : '') + 'Tick it to hear a click while you sing; it is never in a saved take. While it is ticked, a new loop starts on the nearest beat and is cut to whole bars, so press on beat 1 and near enough is good enough.' : !locked ? 'When you record: four clicks, then go. Each layer is cut to 1, 2, 4 or 8 bars so they all line up. Untick Hear the click to record in silence; the cut still happens.'
-    : grid ? 'Tempo is locked while you have layers. Untick Hear the click to record a layer in silence; it is still cut to fit.' : 'These layers were recorded without the metronome. Delete them to use it.';
+    : tracks.length ? (mode === 'live' ? 'Tap a layer to change its sound. Tap "Your live voice" to change the sound you sing with next.' : 'Tap a layer to select it; the sounds and sliders above change that layer only. Its recording is on the track below it.')
+    : mode === 'live' ? 'Press Space and sing. You hear yourself as you record.' : "Press Space and sing. You won't hear yourself while recording.";
+  editBar(); if ((playing || recT) && !drag) drawAll(); // moving play line
+  const locked = !!unit;
+  $('bpm').disabled = locked && grid; $('metro').disabled = locked; $('msound').disabled = !$('metro').checked || (locked && !grid);
+  $('metroHint').textContent = (mode === 'live' && $('metro').checked && (!locked || grid) ? 'Live: the click keeps going while Hear the click is ticked. ' : '') + ( !locked ? 'When you record: four clicks, then go. Each layer is cut to a whole number of four-counts. Short layers repeat under long ones. Untick Hear the click to record in silence; the cut still happens.'
+    : grid ? 'Tempo is locked while you have layers. Untick Hear the click to record a layer in silence; it is still cut to fit.' : 'These layers were recorded without the metronome. Delete them to use it.');
 }
 
 // ---- metronome: clicks go straight to your ears and are never saved ----
 // (it never runs on its own)
-let mBase = null, mK = 0;
+let mBase = null, mK = 0, mFree = false; // mFree: ticking on its own, not tied to a song
 function click(at, accent) {
   const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = accent ? 1760 : 1175;
   g.gain.setValueAtTime(0.3, at); g.gain.exponentialRampToValueAtTime(0.001, at + 0.05);
   o.connect(g).connect(ctx.destination); o.start(at); o.stop(at + 0.06);
 }
-function metroSync(countIn) { // clicks only around recording: four to count you in, then through the take
+function metroSync(countIn) { // four clicks to count you in, then through the take; in Live it also keeps going between takes
   if (!ctx) return;
-  if (mode === 'live') { // Live: it simply runs while the box is ticked
-    if (!$('lmetro').checked) mBase = null;
-    else if (mBase == null && liveQ && loopState !== 'empty') { mBase = liveQ.base; mK = Math.ceil((frameNow() + 0.05 * ctx.sampleRate - mBase) / liveQ.beat); } // rejoin the loop's beat
-    else if (mBase == null) { mBase = frameNow() + Math.round(0.05 * ctx.sampleRate); mK = 0; }
-    return;
-  }
-  if (recT && grid && $('msound').checked) { mBase = t0; mK = countIn ? -4 : Math.max(mK, Math.ceil((frameNow() - t0) / beatLen())); }
-  else mBase = null;
+  const want = $('metro').checked && $('msound').checked && (!unit || grid), song = grid && (recT || (playing && mode === 'live'));
+  if (!want || !(song || mode === 'live')) { mBase = null; mFree = false; return; }
+  if (song) { const c = Math.ceil((frameNow() - t0) / beatLen()); mK = countIn ? -4 : mBase === t0 && !mFree ? Math.max(mK, c) : c; mBase = t0; mFree = false; }
+  else if (mBase == null || !mFree) { mBase = frameNow() + Math.round(0.05 * ctx.sampleRate); mK = 0; mFree = true; } // nothing playing: just tick
 }
 setInterval(() => {
   if (mBase == null) return;
@@ -1110,20 +1149,20 @@ setInterval(() => {
 (function beatLoop() {
   requestAnimationFrame(beatLoop);
   if (!ctx) return;
-  const live = mode === 'live', on = live ? mBase != null : grid && (recT || playing), box = $('beats');
+  const song = grid && (recT || playing), on = song || mBase != null, box = $('beats');
   box.hidden = !on; if (!on) return;
-  const b = beatLen(), k = Math.floor((frameNow() - Math.round((ctx.outputLatency || 0) * ctx.sampleRate) - (live ? mBase : t0)) / b);
-  const ready = !live && k < 0, beat = k < -4 ? -1 : ((k % 4) + 4) % 4, bar = Math.floor(k / 4), bars = Math.max(1, Math.round(longest() / (4 * b)));
+  const b = beatLen(), k = Math.floor((frameNow() - Math.round((ctx.outputLatency || 0) * ctx.sampleRate) - (song ? t0 : mBase)) / b);
+  const ready = song && k < 0, beat = k < -4 ? -1 : ((k % 4) + 4) % 4, bar = Math.floor(k / 4), bars = Math.max(1, Math.round(longest() / (4 * b)));
   box.classList.toggle('ready', ready);
   box.querySelectorAll('i').forEach((el, i) => el.classList.toggle('on', i === beat));
-  $('beatLbl').textContent = live ? '' : ready ? 'Get ready…' : recT ? `Recording · bar ${bar + 1}` : `Bar ${bar % bars + 1} of ${bars}`;
+  $('beatLbl').textContent = !song ? '' : ready ? 'Get ready…' : recT ? `Recording · bar ${bar + 1}` : `Bar ${bar % bars + 1} of ${bars}`;
 })();
-$('bpm').oninput = () => { send(); if (mode === 'live') { mBase = null; metroSync(); } };
-$('lmetro').onchange = () => metroSync();
+$('bpm').oninput = () => { send(); if (mFree) { mBase = null; metroSync(); } };
+$('metro').onchange = () => metroSync();
 $('msound').onchange = () => metroSync();
 
 // ---- status from the engines ----
-let loopState = 'empty', liveQ = null; // liveQ: the beat a Live loop was recorded against
+let loopState = 'empty';
 function onStatus(S, s) {
   const focus = mode === 'live' ? liveS : recT || (playing && sel) || liveS; // whose pitch and level the meter shows
   if (s.type === 'take') { S.raw = s.buf; return; }
@@ -1148,11 +1187,7 @@ function onStatus(S, s) {
   const dots = $('dots'); if (dots.childElementCount !== s.layers) dots.innerHTML = '<i></i>'.repeat(s.layers);
   $('undo').disabled = s.state === 'empty'; $('clear').disabled = s.state === 'empty';
 }
-$('loop').onclick = () => {
-  if (!vox) return;
-  if (loopState === 'empty') liveQ = $('lmetro').checked && mBase != null ? { base: mBase, beat: beatLen() } : null;
-  vox.port.postMessage({ type: 'loop', ...(loopState === 'empty' && liveQ ? liveQ : {}) });
-};
+$('loop').onclick = () => vox && vox.port.postMessage({ type: 'loop' });
 $('undo').onclick = () => vox.port.postMessage({ type: 'undo' });
 $('clear').onclick = () => vox.port.postMessage({ type: 'clear' });
 
@@ -1226,7 +1261,7 @@ function saveWav(slot, name) {
 // ---- keys ----
 addEventListener('keydown', e => {
   if (!vox || e.target.tagName === 'SELECT') return;
-  const ed = mode === 'tape' && tracks.length, k = e.key.toLowerCase();
+  const ed = tracks.length, k = e.key.toLowerCase();
   if (e.metaKey || e.ctrlKey) {
     if (!ed) return;
     if (k === 'z') { e.preventDefault(); undoEdit(); } else if (k === 'c' && selClip) { e.preventDefault(); copyClip(); } else if (k === 'v' && clipboard) { e.preventDefault(); pasteClip(); }
@@ -1234,10 +1269,10 @@ addEventListener('keydown', e => {
   }
   if (ed && (e.key === 'Backspace' || e.key === 'Delete') && selClip) { e.preventDefault(); delClip(); return; }
   if (ed && k === 's') { splitAt(); return; }
+  if (ed && k === 'm') { muteAt(); return; }
   if (ed && selClip && e.target.tagName !== 'INPUT' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); nudge(e.key === 'ArrowLeft' ? -1 : 1); return; }
-  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) $(mode === 'live' ? 'loop' : 'tape').click(); }
+  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) $('tape').click(); }
   else if (e.key >= '1' && e.key <= '8') choose(PRESETS[e.key - 1]);
-  else if ((e.key === 'u' || e.key === 'Backspace') && mode === 'live') $('undo').click();
 });
 send();
 </script>
